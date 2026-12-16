@@ -181,9 +181,7 @@ INCLUDE_PATHS="
 
 # Build flags
 export KCFLAGS="-O2 \
-    -march=armv9.2-a+crypto+crc+dotprod+rcpc+lse+sha3 \    
-    -ffunction-sections \
-    -fdata-sections \
+    -march=armv9.2-a+crypto+crc+dotprod+rcpc+lse+sha3 \
     -fno-stack-protector \
     -fno-unwind-tables \
     -fno-asynchronous-unwind-tables \
