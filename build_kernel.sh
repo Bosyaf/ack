@@ -182,7 +182,6 @@ INCLUDE_PATHS="
 # Build flags
 export KCFLAGS="-O2 \
     -march=armv9.2-a+crypto+crc+dotprod+rcpc+lse+sha3 \    
-    -fomit-frame-pointer \
     -ffunction-sections \
     -fdata-sections \
     -fno-stack-protector \
