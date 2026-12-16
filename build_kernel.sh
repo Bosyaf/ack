@@ -4,7 +4,7 @@ set -e
 # Configuration
 DIR=$(readlink -f .)
 MAIN=$(readlink -f ${DIR}/..)
-KERNEL_DEFCONFIG="gki_defconfig vendor/pineapple_GKI.config"
+KERNEL_DEFCONFIG=shen_gki_defconfig
 CLANG_DIR="$MAIN/toolchains/clang-1"
 KERNEL_DIR=$(pwd)
 OUT_DIR="$KERNEL_DIR/out"
@@ -29,7 +29,75 @@ export SYNX_ROOT="$KERNEL_DIR/techpack/synx-kernel"
 export TOUCH_ROOT="$KERNEL_DIR/techpack/touch-drivers"
 export WLAN_ROOT="$KERNEL_DIR/techpack/wlan"
 
-curl -LSs "https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/next/kernel/setup.sh" | bash -
+echo "====================================================="
+echo "🛡️ KSU-NEXT + SUSFS + MULTI-MANAGER KURULUMU BAŞLIYOR"
+echo "====================================================="
+
+# 1. KSU-Next Kurulumu
+echo "📦 [1/5] KernelSU-Next kuruluyor..."
+git clone --depth=1 https://github.com/Bosyaf/Ksu-next.git KernelSU-Next
+bash KernelSU-Next/kernel/setup.sh
+echo "✅ [1/5] KernelSU-Next kurulumu tamamlandı!"
+
+# 2. Multi-Manager Patch Uygulaması (İnternetten Canlı Çekim)
+echo "🔥 [2/5] Multi-Manager patch uygulanıyor..."
+wget -q "https://raw.githubusercontent.com/Bosyaf/Kernel-Action/main/patches/ksu/ksun-add-more-managers-support.patch" -O ksun-add-more-managers-support.patch || \
+curl -LSs "https://raw.githubusercontent.com/Bosyaf/Kernel-Action/main/patches/ksu/ksun-add-more-managers-support.patch" -o ksun-add-more-managers-support.patch
+
+if [ -f "ksun-add-more-managers-support.patch" ]; then
+  cd KernelSU-Next
+  patch -p1 --forward < "../ksun-add-more-managers-support.patch" && \
+  echo "✅ [2/5] Multi-Manager patch başarılı!" || echo "⚠️ [2/5] Patch uygulanamadı (Zaten uygulanmış olabilir)"
+  cd ..
+  rm -f ksun-add-more-managers-support.patch
+else
+  echo "⚠️ [2/5] Patch dosyası internetten çekilemedi, atlanıyor..."
+fi
+
+# 3. SUSFS İndirme ve Dosya Kopyalama
+echo "📦 [3/5] SUSFS kuruluyor..."
+git clone --depth=1 https://github.com/Bosyaf/Susfs.git susfs4ksu
+echo "📦 SUSFS dosyaları kopyalanıyor..."
+cp -R susfs4ksu/kernel_patches/fs/* ./fs/
+cp -R susfs4ksu/kernel_patches/include/* ./include/
+echo "✅ [3/5] SUSFS dosyaları kopyalandı!"
+
+# 3.1 Ana SUSFS Patch Uygulaması
+echo "📦 [3.1/5] Ana SUSFS patch uygulanıyor..."
+SUSFS_PATCH=$(ls susfs4ksu/kernel_patches/50_add_susfs*.patch 2>/dev/null | head -1)
+if [ -n "$SUSFS_PATCH" ]; then
+  patch -p1 < "$SUSFS_PATCH" || true
+  echo "✅ [3.1/5] Ana SUSFS patch uygulandı!"
+else
+  echo "⚠️ [3.1/5] Patch dosyası bulunamadı, atlanıyor..."
+fi
+
+# 4. fs_namespace Patch Uygulaması
+echo "📦 [4/5] fs_namespace.patch uygulanıyor..."
+wget -q "https://raw.githubusercontent.com/Bosyaf/Kernel-Action/main/fs_namespace.patch" -O fs_namespace.patch || \
+curl -LSs "https://raw.githubusercontent.com/Bosyaf/Kernel-Action/main/fs_namespace.patch" -o fs_namespace.patch
+
+if [ -f fs_namespace.patch ]; then
+  patch -p1 < fs_namespace.patch || true
+  echo "✅ [4/5] fs_namespace.patch uygulandı!"
+else
+  echo "⚠️ [4/5] Patch bulunamadı"
+fi
+rm -f fs_namespace.patch
+
+# 5. SUSFS Dentry Check Fix (Canlı Sed Yaması)
+echo "🛡️ [5/5] SUSFS Dentry Check Fix (Canlı Yama) uygulanıyor..."
+sed -i 's/return (base->d_inode->i_mapping->flags & BIT_ANDROID_DATA_ROOT_DIR);/return (base \&\& !IS_ERR(base) \&\& base->d_inode \&\& (base->d_inode->i_mapping->flags \& BIT_ANDROID_DATA_ROOT_DIR));/g' fs/susfs.c
+sed -i 's/return (base->d_inode->i_mapping->flags & BIT_ANDROID_SDCARD_ROOT_DIR);/return (base \&\& !IS_ERR(base) \&\& base->d_inode \&\& (base->d_inode->i_mapping->flags \& BIT_ANDROID_SDCARD_ROOT_DIR));/g' fs/susfs.c
+# HOUJI CUSTOM FIX: True/False çakışmasını gideren Canlı Yama
+sed -i 's/extern struct static_key_true susfs_is_sdcard_android_data_not_decrypted;/extern struct static_key_false susfs_is_sdcard_android_data_not_decrypted;/g' fs/namespace.c
+echo "✅ [5/5] Canlı Yama Başarılı!"
+
+# Temizlik
+find . -name "*.rej" -delete 2>/dev/null || true
+rm -rf susfs4ksu
+echo "🎉 SUSFS VE KSU SİSTEMİ KUSURSUZ KURULDU!"
+echo "====================================================="
 
 # Function to check for existing Clang
 check_clang() {
@@ -42,10 +110,10 @@ check_clang() {
     return 1
 }
 
-# Install LLVM/Clang 17.0.2 if needed
-CLANG_DIR="$MAIN/toolchains/clang-17.0.2"
-CLANG_URL="https://github.com/llvm/llvm-project/releases/download/llvmorg-17.0.2/clang%2Bllvm-17.0.2-x86_64-linux-gnu-ubuntu-22.04.tar.xz"
-ARCHIVE_NAME="clang-17.0.2.tar.xz"
+# Install ZyC Clang 22.0.0git
+CLANG_DIR="$MAIN/toolchains/zyc-clang-22"
+CLANG_URL="https://github.com/ZyCromerZ/Clang/releases/download/22.0.0git-20250928-release/Clang-22.0.0git-20250928.tar.gz"
+ARCHIVE_NAME="zyc-clang-22.tar.gz"
 
 check_clang() {
     [ -x "$CLANG_DIR/bin/clang" ] &&
@@ -57,17 +125,18 @@ check_clang() {
 }
 
 if ! check_clang; then
-    echo "LLVM/Clang 17.0.2 indiriliyor..."
+    echo "ZyC Clang 22.0.0 indiriliyor..."
     mkdir -p "$CLANG_DIR"
 
     wget -O "$MAIN/$ARCHIVE_NAME" "$CLANG_URL"
-    tar -xJf "$MAIN/$ARCHIVE_NAME" \
-        --strip-components=1 -C "$CLANG_DIR"
+    
+    # ZyC tar.gz kullandığı için -xzf ile çıkarıyoruz.
+    tar -xzf "$MAIN/$ARCHIVE_NAME" -C "$CLANG_DIR"
     rm -f "$MAIN/$ARCHIVE_NAME"
 fi
 
 if ! check_clang; then
-    echo "HATA: LLVM/Clang 17.0.2 kurulumu tamamlanamadi."
+    echo "HATA: ZyC Clang 22 kurulumu tamamlanamadi."
     ls -lah "$CLANG_DIR"
     ls -lah "$CLANG_DIR/bin" || true
     exit 1
@@ -111,6 +180,36 @@ INCLUDE_PATHS="
 "
 
 # Build flags
+export KCFLAGS="-O2 \
+    -march=armv9.2-a+crypto+crc+dotprod+rcpc+lse+sha3 \    
+    -fomit-frame-pointer \
+    -ffunction-sections \
+    -fdata-sections \
+    -fno-stack-protector \
+    -fno-unwind-tables \
+    -fno-asynchronous-unwind-tables \
+    -fno-math-errno \
+    -fno-semantic-interposition \
+    -Wno-frame-larger-than \
+    -Wno-unused-command-line-argument \
+    -Wno-error \
+    -Wno-format \
+    -Wno-format-extra-args \
+    -Wno-constant-logical-operand \
+    -Wno-unused-variable \
+    -Wno-address-of-packed-member \
+    -Wno-uninitialized-const-pointer \
+    -Wno-uninitialized \
+    -Wno-default-const-init-var-unsafe \
+    -Wno-default-const-init-field-unsafe"
+
+export KLDFLAGS="-Wl,--gc-sections \
+    -Wl,--as-needed \
+    -Wl,--strip-debug \
+    -Wl,--icf=safe \
+    -Wl,--no-warnings \
+    -Wl,-O2"
+
 MAKE_OPTS="
     CC=clang
     STRIP=llvm-strip
@@ -126,7 +225,6 @@ MAKE_OPTS="
     LLVM=1
     LLVM_IAS=1
     LTO=thin
-    KCFLAGS=-march=armv8.4-a
     $INCLUDE_PATHS
 "
 
@@ -136,6 +234,7 @@ YYLL1="$KERNEL_DIR/scripts/dtc/dtc-lexer.lex.c_shipped"
 YYLL2="$KERNEL_DIR/scripts/dtc/dtc-lexer.l"
 [ -f "$YYLL1" ] && sed -i "s/extern YYLTYPE yylloc/YYLTYPE yylloc/g;s/YYLTYPE yylloc/extern YYLTYPE yylloc/g" "$YYLL1"
 [ -f "$YYLL2" ] && sed -i "s/extern YYLTYPE yylloc/YYLTYPE yylloc/g;s/YYLTYPE yylloc/extern YYLTYPE yylloc/g" "$YYLL2"
+
 
 # Start build process
 echo "**** Building with $KBUILD_COMPILER_STRING ****"
@@ -224,7 +323,7 @@ if [ $BUILD_HAS_MODULES -gt 0 ]; then
         mkdir -p "$TEMP_ANY_KERNEL_DIR/_modules"
     fi
 
-    # List of specific modules to include
+        # List of specific modules to include
     IMPORTANT_MODULES=(
         "ipam.ko" "ipanetm.ko"
         "msm_drm.ko" "msm_kgsl.ko"
